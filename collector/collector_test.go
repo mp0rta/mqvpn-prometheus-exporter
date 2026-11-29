@@ -670,10 +670,10 @@ func TestCollect_UDPOffloadReinject_HappyPath(t *testing.T) {
 		build: &client.BuildInfoResponse{Version: "0.16.0", Scheduler: "wlb", FECEnabled: 0},
 		stats: &client.StatsResponse{
 			NClients: 1, UDPTxSends: 6, UDPTxDatagrams: 60,
-			UDPRxReceives: 7, UDPRxDatagrams: 63,
+			UDPRxReceives: 7, UDPRxDatagrams: 63, UDPRxDrops: 4,
 		},
 		status: &client.StatusResponse{NClients: 1, Clients: []client.Info{{
-			User: "alice",
+			User: "alice", Scheduler: "minrtt", VPNIP: "10.0.0.2", VPNIP6: "fd00::2",
 			Paths: []client.PathStats{{
 				PathID: 0, BytesTx: 900, StateLabel: "active",
 				ReinjectTxBytes: 5,
@@ -686,6 +686,12 @@ func TestCollect_UDPOffloadReinject_HappyPath(t *testing.T) {
 	reg.MustRegister(coll)
 
 	expected := `
+# HELP mqvpn_client_scheduler_info Scheduler this client's connection uses for the server-to-client direction, as a label; value always 1. Absent on mqvpn < 0.18.0.
+# TYPE mqvpn_client_scheduler_info gauge
+mqvpn_client_scheduler_info{scheduler="minrtt",user="alice"} 1
+# HELP mqvpn_client_vpn_ip_info Client's addresses inside the VPN as labels; value always 1. vpn_ip6 is empty when the server has no IPv6 subnet. Absent on mqvpn < 0.21.0.
+# TYPE mqvpn_client_vpn_ip_info gauge
+mqvpn_client_vpn_ip_info{user="alice",vpn_ip="10.0.0.2",vpn_ip6="fd00::2"} 1
 # HELP mqvpn_path_reinject_tx_bytes_total Cumulative bytes speculatively duplicated onto this path by reinjection. 0 when reinjection is off or mqvpn < 0.15.0.
 # TYPE mqvpn_path_reinject_tx_bytes_total counter
 mqvpn_path_reinject_tx_bytes_total{path_id="0",user="alice"} 5
@@ -693,6 +699,9 @@ mqvpn_path_reinject_tx_bytes_total{path_id="0",user="alice"} 5
 # TYPE mqvpn_udp_datagrams_total counter
 mqvpn_udp_datagrams_total{direction="rx"} 63
 mqvpn_udp_datagrams_total{direction="tx"} 60
+# HELP mqvpn_udp_rx_drops_total Outer-UDP receive-queue drops on the listen socket: datagrams the kernel discarded before mqvpn read them (with UdpGro one drop is a whole coalesced batch). Reads 0 on mqvpn < 0.19.1 and on non-Linux servers.
+# TYPE mqvpn_udp_rx_drops_total counter
+mqvpn_udp_rx_drops_total 4
 # HELP mqvpn_udp_syscalls_total Outer-UDP send/receive syscalls that moved at least one datagram, by direction. Reads 0 on mqvpn < 0.16.0.
 # TYPE mqvpn_udp_syscalls_total counter
 mqvpn_udp_syscalls_total{direction="rx"} 7
@@ -700,7 +709,8 @@ mqvpn_udp_syscalls_total{direction="tx"} 6
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected),
 		"mqvpn_udp_syscalls_total", "mqvpn_udp_datagrams_total",
-		"mqvpn_path_reinject_tx_bytes_total"); err != nil {
+		"mqvpn_path_reinject_tx_bytes_total", "mqvpn_udp_rx_drops_total",
+		"mqvpn_client_scheduler_info", "mqvpn_client_vpn_ip_info"); err != nil {
 		t.Error(err)
 	}
 }
@@ -731,6 +741,9 @@ mqvpn_path_reinject_tx_bytes_total{path_id="0",user="alice"} 0
 # TYPE mqvpn_udp_datagrams_total counter
 mqvpn_udp_datagrams_total{direction="rx"} 0
 mqvpn_udp_datagrams_total{direction="tx"} 0
+# HELP mqvpn_udp_rx_drops_total Outer-UDP receive-queue drops on the listen socket: datagrams the kernel discarded before mqvpn read them (with UdpGro one drop is a whole coalesced batch). Reads 0 on mqvpn < 0.19.1 and on non-Linux servers.
+# TYPE mqvpn_udp_rx_drops_total counter
+mqvpn_udp_rx_drops_total 0
 # HELP mqvpn_udp_syscalls_total Outer-UDP send/receive syscalls that moved at least one datagram, by direction. Reads 0 on mqvpn < 0.16.0.
 # TYPE mqvpn_udp_syscalls_total counter
 mqvpn_udp_syscalls_total{direction="rx"} 0
@@ -738,7 +751,11 @@ mqvpn_udp_syscalls_total{direction="tx"} 0
 `
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(expected),
 		"mqvpn_udp_syscalls_total", "mqvpn_udp_datagrams_total",
-		"mqvpn_path_reinject_tx_bytes_total"); err != nil {
+		"mqvpn_path_reinject_tx_bytes_total", "mqvpn_udp_rx_drops_total"); err != nil {
 		t.Error(err)
+	}
+	// No scheduler / vpn_ip keys on old mqvpn → no series (never empty labels).
+	if n, err := testutil.GatherAndCount(reg, "mqvpn_client_scheduler_info", "mqvpn_client_vpn_ip_info"); err != nil || n != 0 {
+		t.Errorf("expected 0 scheduler/vpn_ip info series, got %d (err=%v)", n, err)
 	}
 }
