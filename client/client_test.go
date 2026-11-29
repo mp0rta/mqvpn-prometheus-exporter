@@ -88,9 +88,10 @@ func TestGetBuildInfo_ServerError(t *testing.T) {
 
 func TestGetStatus_TwoClients(t *testing.T) {
 	resp := `{"ok":true,"n_clients":2,"clients":[
-        {"user":"alice","endpoint":"1.2.3.4:443","connected_sec":42,
+        {"user":"alice","endpoint":"1.2.3.4:443",
+         "vpn_ip":"10.0.0.2","vpn_ip6":"","scheduler":"wlb","connected_sec":42,
          "bytes_tx":1000,"bytes_rx":2000,
-         "paths":[{"path_id":0,"srtt_ms":31,"min_rtt_ms":18,"cwnd":196608,
+         "n_paths":1,"paths":[{"path_id":0,"srtt_ms":31,"min_rtt_ms":18,"cwnd":196608,
                    "in_flight":1024,"bytes_tx":900,"bytes_rx":1900,
                    "pkt_sent":50,"pkt_recv":49,"pkt_lost":1,"state":0,
                    "reinject_tx_bytes":77}]},
@@ -114,6 +115,13 @@ func TestGetStatus_TwoClients(t *testing.T) {
 	}
 	if s.Clients[0].Paths[0].ReinjectTxBytes != 77 {
 		t.Errorf("reinject_tx_bytes: %+v", s.Clients[0].Paths[0])
+	}
+	// bob's entry has no scheduler key (mqvpn < 0.18.0 shape) → "".
+	if s.Clients[0].VPNIP != "10.0.0.2" || s.Clients[0].VPNIP6 != "" || s.Clients[1].VPNIP != "" {
+		t.Errorf("vpn_ip: %+v / %+v", s.Clients[0], s.Clients[1])
+	}
+	if s.Clients[0].Scheduler != "wlb" || s.Clients[1].Scheduler != "" {
+		t.Errorf("scheduler: %q / %q", s.Clients[0].Scheduler, s.Clients[1].Scheduler)
 	}
 }
 
@@ -144,6 +152,7 @@ func TestGetStats_OK(t *testing.T) {
               "tcp_flows_active":3,"tcp_flows_total":42,"tcp_flows_rejected":5,
               "udp_tx_sends":611,"udp_tx_datagrams":6110,
               "udp_rx_receives":722,"udp_rx_datagrams":7220,
+              "udp_rx_drops":9,
               "uptime_sec":3601}`
 	addr, stop := startMock(t, resp)
 	defer stop()
@@ -160,7 +169,7 @@ func TestGetStats_OK(t *testing.T) {
 		t.Errorf("hybrid flows: %+v", s)
 	}
 	if s.UDPTxSends != 611 || s.UDPTxDatagrams != 6110 ||
-		s.UDPRxReceives != 722 || s.UDPRxDatagrams != 7220 {
+		s.UDPRxReceives != 722 || s.UDPRxDatagrams != 7220 || s.UDPRxDrops != 9 {
 		t.Errorf("udp offload: %+v", s)
 	}
 }
@@ -181,7 +190,7 @@ func TestGetStats_OldSchemaHybridZero(t *testing.T) {
 		t.Errorf("expected absent hybrid fields to decode to 0, got %+v", s)
 	}
 	if s.UDPTxSends != 0 || s.UDPTxDatagrams != 0 ||
-		s.UDPRxReceives != 0 || s.UDPRxDatagrams != 0 {
+		s.UDPRxReceives != 0 || s.UDPRxDatagrams != 0 || s.UDPRxDrops != 0 {
 		t.Errorf("expected absent udp fields to decode to 0, got %+v", s)
 	}
 }

@@ -235,7 +235,8 @@ The dashboard uses six rows:
   batching / RX coalescing factors (1.0 baseline = one syscall per datagram)
   and raw syscall/datagram rates. Requires mqvpn >= 0.16.0; the factor panels
   show gaps (NaN) when idle or on older servers, while the rate panel reads a
-  flat 0.
+  flat 0. The RX queue drops panel needs mqvpn >= 0.19.1 on Linux (flat 0
+  otherwise).
 
 ### Template variables
 
@@ -322,6 +323,23 @@ i.e. `UdpGso`/`UdpGro` disabled or ineffective):
 Like the hybrid fields these are additive to `get_stats` and **always
 emitted**: on mqvpn < 0.16.0 they are absent and decode to 0.
 
+| Metric | Type | Description |
+|--------|------|-------------|
+| `mqvpn_udp_rx_drops_total` | Counter | Receive-queue drops on the listen socket (no labels; mqvpn >= 0.19.1, Linux only — always emitted, 0 otherwise). |
+
+A drop is an outer-UDP datagram the kernel discarded before mqvpn read it,
+nearly always because the socket receive queue was full. With `UdpGro = true`
+one drop is a whole coalesced batch (up to 64 datagrams), so the count
+understates lost datagrams. Dropped datagrams never reach QUIC — no other
+metric counts them — and the inner packets they carried are not
+retransmitted. A sustained non-zero rate means the server cannot drain the
+socket fast enough (CPU saturation, or a receive buffer too small for the
+burst):
+
+```promql
+rate(mqvpn_udp_rx_drops_total[5m]) > 0
+```
+
 ### 6.3 Per-client (label: `user`)
 
 | Metric | Type | Description |
@@ -332,6 +350,8 @@ emitted**: on mqvpn < 0.16.0 they are absent and decode to 0.
 | `mqvpn_client_bytes_rx_total` | Counter | TUN bytes received from this client. |
 | `mqvpn_client_connected_seconds` | Gauge | Seconds since this client connected. |
 | `mqvpn_client_info` | Gauge (1) | Per-client metadata (opt-in via `--metrics.include-endpoint`). Labels: `user`, `endpoint`. Value always 1. |
+| `mqvpn_client_scheduler_info` | Gauge (1) | Scheduler this client's connection uses for the server-to-client direction, as extra label `scheduler` (`minrtt`, `wlb`, `wlb_udp_pin`, `backup_fec`, `unknown`). Value always 1. Equals the `mqvpn_build_info` scheduler (the server default) unless the client negotiated another one (`AllowClientScheduler`). mqvpn >= 0.18.0; omitted on older servers. |
+| `mqvpn_client_vpn_ip_info` | Gauge (1) | Client's addresses inside the VPN as extra labels `vpn_ip` (IPv4) and `vpn_ip6` (IPv6; empty when the server has no IPv6 subnet). Value always 1. Join onto other per-client series with `* on(user) group_left(vpn_ip, vpn_ip6)`. mqvpn >= 0.21.0; omitted on older servers. |
 
 ### 6.4 Per-path (labels: `user`, `path_id`)
 
@@ -455,6 +475,7 @@ inspecting individual `mqvpn_path_state_info` values.
 | 0.2.0 | >= 0.5.0; reorder metrics require >= 0.8.0 | Adds 17 `mqvpn_reorder_*` metrics from `get_reorder_stats`. On mqvpn < 0.8.0, the RPC returns `"unknown cmd"` and reorder metrics are silently omitted; the exporter functions normally otherwise. `get_build_info`, `get_stats`, `get_status`, and `get_all_fec_stats` RPCs are unchanged. |
 | 0.3.0 | >= 0.5.0; reorder metrics require >= 0.8.0; hybrid metrics require >= 0.9.0 | Adds 3 `mqvpn_hybrid_tcp_flows_*` metrics from the hybrid-mode extension to `get_stats`. These are additive JSON fields, so on mqvpn < 0.9.0 they are absent and read 0 (always emitted, no version gate). All other RPCs unchanged. |
 | 0.4.0 | >= 0.5.0; reorder metrics require >= 0.8.0; hybrid metrics require >= 0.9.0; reinject metric requires >= 0.15.0; UDP offload metrics require >= 0.16.0 | Adds `mqvpn_path_reinject_tx_bytes_total` (get_status path objects, v0.15.0) and the direction-labeled `mqvpn_udp_syscalls_total` / `mqvpn_udp_datagrams_total` pair (get_stats, v0.16.0). Both are additive: absent on older mqvpn, read 0. The per-path reinject series is absent when no client is connected. All other RPCs unchanged. |
+| 0.5.0 | as 0.4.0; per-client scheduler requires >= 0.18.0; UDP rx drops require >= 0.19.1; client VPN IP requires >= 0.21.0 | Adds `mqvpn_client_vpn_ip_info` (get_status client objects, v0.21.0; omitted when the fields are absent), `mqvpn_client_scheduler_info` (get_status client objects, v0.18.0; omitted when the field is absent) and `mqvpn_udp_rx_drops_total` (get_stats, v0.19.1; additive, reads 0 on older mqvpn and on non-Linux servers). Since v0.18.0 the `mqvpn_build_info` `scheduler` label is the server *default*; per-client values are in the new info metric. All other RPCs unchanged. |
 
 **Control API stability:** the `cmd`/`ok`/`error` envelope and all existing
 field names within responses are stable across mqvpn minor and patch releases.

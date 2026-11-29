@@ -114,8 +114,15 @@ type PathStats struct {
 // JSON nomenclature calls these "clients"; the Go type name avoids
 // stuttering as client.Client*.
 type Info struct {
-	User         string      `json:"user"`
-	Endpoint     string      `json:"endpoint"`
+	User     string `json:"user"`
+	Endpoint string `json:"endpoint"`
+	// Scheduler is the per-connection server-to-client scheduler (mqvpn
+	// v0.18.0); empty on older servers.
+	Scheduler string `json:"scheduler"`
+	// VPNIP / VPNIP6 are the client's addresses inside the tunnel (mqvpn
+	// v0.21.0); empty on older servers, VPNIP6 also without an IPv6 subnet.
+	VPNIP        string      `json:"vpn_ip"`
+	VPNIP6       string      `json:"vpn_ip6"`
 	ConnectedSec uint64      `json:"connected_sec"`
 	BytesTx      uint64      `json:"bytes_tx"`
 	BytesRx      uint64      `json:"bytes_rx"`
@@ -149,7 +156,8 @@ func (c *Client) GetStatus(ctx context.Context) (*StatusResponse, error) {
 // StatsResponse — see mqvpn/docs/control-api.md §5.4 get_stats. The schema was
 // extended in mqvpn v0.5.0 with dgram_*/uptime_sec, and again in v0.9.0 with
 // the hybrid-mode tcp_flows_* counters, and again in v0.16.0 with the outer-UDP
-// offload counters; old fields keep position. On older mqvpn the newer keys
+// offload counters, and again in v0.19.1 with udp_rx_drops; old fields keep
+// position. On older mqvpn the newer keys
 // are absent and decode to 0.
 type StatsResponse struct {
 	baseResponse
@@ -175,7 +183,9 @@ type StatsResponse struct {
 	UDPTxDatagrams uint64 `json:"udp_tx_datagrams"`
 	UDPRxReceives  uint64 `json:"udp_rx_receives"`
 	UDPRxDatagrams uint64 `json:"udp_rx_datagrams"`
-	UptimeSec      uint64 `json:"uptime_sec"`
+	// Listen-socket receive-queue drops (mqvpn v0.19.1; Linux SO_RXQ_OVFL).
+	UDPRxDrops uint64 `json:"udp_rx_drops"`
+	UptimeSec  uint64 `json:"uptime_sec"`
 }
 
 // GetStats issues the get_stats RPC, returning server-wide counters

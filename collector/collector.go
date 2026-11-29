@@ -143,6 +143,10 @@ var (
 	descUDPDatagrams = prometheus.NewDesc("mqvpn_udp_datagrams_total",
 		"Outer-UDP datagrams moved, by direction. rate(datagrams)/rate(syscalls) per direction is the achieved GSO batching (tx) / GRO coalescing (rx) factor; 1.0 = one syscall per datagram (offload disabled or ineffective).",
 		[]string{"direction"}, nil)
+	// Always emitted like the pair above; 0 on mqvpn < 0.19.1 and off Linux.
+	descUDPRxDrops = prometheus.NewDesc("mqvpn_udp_rx_drops_total",
+		"Outer-UDP receive-queue drops on the listen socket: datagrams the kernel discarded before mqvpn read them (with UdpGro one drop is a whole coalesced batch). Reads 0 on mqvpn < 0.19.1 and on non-Linux servers.",
+		nil, nil)
 
 	descBuildInfo = prometheus.NewDesc("mqvpn_build_info", "mqvpn build info; value is always 1.", []string{"version", "scheduler"}, nil)
 
@@ -158,6 +162,13 @@ var (
 	descClientInfo      = prometheus.NewDesc("mqvpn_client_info",
 		"Per-client metadata (opt-in via --metrics.include-endpoint); value is always 1.",
 		[]string{"user", "endpoint"}, nil)
+
+	descClientSchedulerInfo = prometheus.NewDesc("mqvpn_client_scheduler_info",
+		"Scheduler this client's connection uses for the server-to-client direction, as a label; value always 1. Absent on mqvpn < 0.18.0.",
+		[]string{"user", "scheduler"}, nil)
+	descClientVPNIPInfo = prometheus.NewDesc("mqvpn_client_vpn_ip_info",
+		"Client's addresses inside the VPN as labels; value always 1. vpn_ip6 is empty when the server has no IPv6 subnet. Absent on mqvpn < 0.21.0.",
+		[]string{"user", "vpn_ip", "vpn_ip6"}, nil)
 
 	descClientFECEnabled   = prometheus.NewDesc("mqvpn_client_fec_enabled", "1 if FEC is negotiated.", []string{"user"}, nil)
 	descClientFECSend      = prometheus.NewDesc("mqvpn_client_fec_send_total", "FEC repair packets sent.", []string{"user"}, nil)
@@ -238,6 +249,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ch <- prometheus.MustNewConstMetric(descUDPSyscalls, prometheus.CounterValue, float64(serverStats.UDPRxReceives), "rx")
 		ch <- prometheus.MustNewConstMetric(descUDPDatagrams, prometheus.CounterValue, float64(serverStats.UDPTxDatagrams), "tx")
 		ch <- prometheus.MustNewConstMetric(descUDPDatagrams, prometheus.CounterValue, float64(serverStats.UDPRxDatagrams), "rx")
+		ch <- prometheus.MustNewConstMetric(descUDPRxDrops, prometheus.CounterValue, float64(serverStats.UDPRxDrops))
 	}
 
 	// Reorder buffer stats — server-wide aggregate (mqvpn >= 0.8.0).
@@ -311,6 +323,16 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		if c.includeEndpoint && ci.Endpoint != "" {
 			ch <- prometheus.MustNewConstMetric(descClientInfo, prometheus.GaugeValue, 1,
 				ci.User, ci.Endpoint)
+		}
+		// Empty on mqvpn < 0.18.0; skip rather than emit scheduler="".
+		if ci.Scheduler != "" {
+			ch <- prometheus.MustNewConstMetric(descClientSchedulerInfo, prometheus.GaugeValue, 1,
+				ci.User, ci.Scheduler)
+		}
+		// Empty on mqvpn < 0.21.0; skip rather than emit an all-empty series.
+		if ci.VPNIP != "" || ci.VPNIP6 != "" {
+			ch <- prometheus.MustNewConstMetric(descClientVPNIPInfo, prometheus.GaugeValue, 1,
+				ci.User, ci.VPNIP, ci.VPNIP6)
 		}
 
 		activePaths := 0
